@@ -60,7 +60,7 @@ FancyWorkspaces::~FancyWorkspaces() {
 }
 
 void FancyWorkspaces::init() {
-  m_activeWorkspaceId = m_ipc.getSocket1JsonReply("activeworkspace")["id"].asInt();
+  m_activeWorkspaceId = workspaceIdFromJson(m_ipc.getSocket1JsonReply("activeworkspace"));
 
   initializeWorkspaces();
   dp.emit();
@@ -85,7 +85,7 @@ Json::Value FancyWorkspaces::createMonitorWorkspaceData(std::string const& name,
 void FancyWorkspaces::createWorkspace(Json::Value const& workspace_data,
                                  Json::Value const& clients_data) {
   auto workspaceName = workspace_data["name"].asString();
-  auto workspaceId = workspace_data["id"].asInt();
+  auto workspaceId = workspaceIdFromJson(workspace_data);
 
   // Skip workspaces with ID 0 (these are workspace rules like "n[s:.]", not real workspaces)
   if (workspaceId == 0) {
@@ -181,7 +181,7 @@ void FancyWorkspaces::doUpdate() {
 void FancyWorkspaces::extendOrphans(int workspaceId, Json::Value const& clientsJson) {
   spdlog::trace("Extending orphans with workspace {}", workspaceId);
   for (const auto& client : clientsJson) {
-    if (client["workspace"]["id"].asInt() == workspaceId) {
+    if (workspaceIdFromJson(client["workspace"]) == workspaceId) {
       registerOrphanWindow({client});
     }
   }
@@ -204,13 +204,13 @@ std::vector<int> FancyWorkspaces::getVisibleWorkspaces() {
   auto monitors = IPC::inst().getSocket1JsonReply("monitors");
   for (const auto& monitor : monitors) {
     auto ws = monitor["activeWorkspace"];
-    if (ws.isObject() && ws["id"].isInt()) {
-      visibleWorkspaces.push_back(ws["id"].asInt());
+    if (const int id = workspaceIdFromJson(ws); id != 0) {
+      visibleWorkspaces.push_back(id);
     }
     auto sws = monitor["specialWorkspace"];
     auto name = sws["name"].asString();
-    if (sws.isObject() && sws["id"].isInt() && !name.empty()) {
-      visibleWorkspaces.push_back(sws["id"].asInt());
+    if (const int id = workspaceIdFromJson(sws); id != 0 && !name.empty()) {
+      visibleWorkspaces.push_back(id);
     }
   }
   return visibleWorkspaces;
@@ -235,7 +235,7 @@ void FancyWorkspaces::initializeWorkspaces() {
         !isWorkspaceIgnored(workspaceName)) {
       m_workspacesToCreate.emplace_back(workspaceJson, clientsJson);
     } else {
-      extendOrphans(workspaceJson["id"].asInt(), clientsJson);
+      extendOrphans(workspaceIdFromJson(workspaceJson), clientsJson);
     }
   }
 
@@ -403,7 +403,7 @@ void FancyWorkspaces::onEvent(const std::string& ev) {
 
 void FancyWorkspaces::onWorkspaceActivated(std::string const& payload) {
   const auto [workspaceIdStr, workspaceName] = splitDoublePayload(payload);
-  const auto workspaceId = parseWorkspaceId(workspaceIdStr);
+  const auto workspaceId = workspaceIdForAddress(workspaceIdStr);
   if (workspaceId.has_value()) {
     m_activeWorkspaceId = *workspaceId;
     
@@ -461,7 +461,7 @@ void FancyWorkspaces::onWorkspaceCreated(std::string const& payload, Json::Value
 
   const auto [workspaceIdStr, _] = splitDoublePayload(payload);
 
-  const auto workspaceId = parseWorkspaceId(workspaceIdStr);
+  const auto workspaceId = workspaceIdForAddress(workspaceIdStr);
   if (!workspaceId.has_value()) {
     return;
   }
@@ -470,7 +470,7 @@ void FancyWorkspaces::onWorkspaceCreated(std::string const& payload, Json::Value
   auto const workspacesJson = m_ipc.getSocket1JsonReply("workspaces");
 
   for (Json::Value workspaceJson : workspacesJson) {
-    const auto currentId = workspaceJson["id"].asInt();
+    const auto currentId = workspaceIdFromJson(workspaceJson);
     if (currentId == *workspaceId) {
       std::string workspaceName = workspaceJson["name"].asString();
       // This workspace name is more up-to-date than the one in the event payload.
@@ -513,7 +513,7 @@ void FancyWorkspaces::onWorkspaceMoved(std::string const& payload) {
   spdlog::debug("Workspace moved: {}", payload);
 
   // Update active workspace
-  m_activeWorkspaceId = (m_ipc.getSocket1JsonReply("activeworkspace"))["id"].asInt();
+  m_activeWorkspaceId = workspaceIdFromJson(m_ipc.getSocket1JsonReply("activeworkspace"));
 
   if (allOutputs()) return;
 
@@ -534,7 +534,7 @@ void FancyWorkspaces::onWorkspaceRenamed(std::string const& payload) {
   spdlog::debug("Workspace renamed: {}", payload);
   const auto [workspaceIdStr, newName] = splitDoublePayload(payload);
 
-  const auto workspaceId = parseWorkspaceId(workspaceIdStr);
+  const auto workspaceId = workspaceIdForAddress(workspaceIdStr);
   if (!workspaceId.has_value()) {
     return;
   }
@@ -553,7 +553,7 @@ void FancyWorkspaces::onMonitorFocused(std::string const& payload) {
 
   const auto [monitorName, workspaceIdStr] = splitDoublePayload(payload);
 
-  const auto workspaceId = parseWorkspaceId(workspaceIdStr);
+  const auto workspaceId = workspaceIdForAddress(workspaceIdStr);
   if (!workspaceId.has_value()) {
     return;
   }
@@ -703,7 +703,7 @@ void FancyWorkspaces::onActiveWindowChanged(WindowAddress const& activeWindowAdd
     });
     
     if (client != clientsData.end() && !client->empty()) {
-      int workspaceId = (*client)["workspace"]["id"].asInt();
+      int workspaceId = workspaceIdFromJson((*client)["workspace"]);
       
       spdlog::debug("[THUMBNAIL] Window workspace ID: {}, active workspace ID: {}", 
                     workspaceId, m_activeWorkspaceId);
@@ -1003,7 +1003,7 @@ void FancyWorkspaces::removeWorkspace(std::string const& workspaceString) {
   spdlog::debug("Removing workspace {}", workspaceString);
 
   // If this succeeds, we have a workspace ID.
-  const auto workspaceId = parseWorkspaceId(workspaceString);
+  const auto workspaceId = workspaceIdForAddress(workspaceString, false);
 
   std::string name;
   // TODO: At some point we want to support all workspace selectors
@@ -1184,7 +1184,7 @@ void FancyWorkspaces::setUrgentWorkspace(std::string const& windowaddress) {
 
   for (Json::Value clientJson : clientsJson) {
     if (clientJson["address"].asString().ends_with(windowaddress)) {
-      workspaceId = clientJson["workspace"]["id"].asInt();
+      workspaceId = workspaceIdFromJson(clientJson["workspace"]);
       fullAddress = clientJson["address"].asString();
       break;
     }
@@ -1376,6 +1376,48 @@ std::optional<int> FancyWorkspaces::parseWorkspaceId(std::string const& workspac
     spdlog::debug("Workspace \"{}\" is not bound to an id: {}", workspaceIdStr, e.what());
     return std::nullopt;
   }
+}
+
+std::optional<int> FancyWorkspaces::workspaceIdForAddress(std::string const& address,
+                                                          bool allocate) {
+  if (address.empty()) {
+    return std::nullopt;
+  }
+  if (address == "special") {
+    return -99;
+  }
+  // Numbered workspace (any Hyprland) or a legacy negative id: the whole string is an int.
+  try {
+    std::size_t consumed = 0;
+    const int id = std::stoi(address, &consumed);
+    if (consumed == address.size()) {
+      return id;
+    }
+  } catch (std::exception const&) {
+  }
+  if (const auto it = m_syntheticWorkspaceIds.find(address); it != m_syntheticWorkspaceIds.end()) {
+    return it->second;
+  }
+  if (!allocate) {
+    return std::nullopt;
+  }
+  const int id = m_nextSyntheticWorkspaceId--;
+  m_syntheticWorkspaceIds.emplace(address, id);
+  spdlog::debug("Workspace address \"{}\" mapped to synthetic id {}", address, id);
+  return id;
+}
+
+int FancyWorkspaces::workspaceIdFromJson(Json::Value const& workspace) {
+  if (!workspace.isObject()) {
+    return 0;
+  }
+  if (workspace["id"].isInt()) {
+    return workspace["id"].asInt();
+  }
+  if (workspace["address"].isString()) {
+    return workspaceIdForAddress(workspace["address"].asString()).value_or(0);
+  }
+  return 0;
 }
 
 std::optional<std::string> FancyWorkspaces::extractProjectPrefix(const std::string& workspaceName) {

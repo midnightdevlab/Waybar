@@ -24,6 +24,8 @@ class Window : public waybar::AAppIconLabel, public EventHandler {
     int windows = 0;
     std::string last_window;
     std::string last_window_title;
+    // Matched by name: Hyprland 0.57 dropped "id" for named workspaces.
+    std::string name;
 
     static auto parse(const Json::Value& value) -> Workspace;
   };

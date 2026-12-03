@@ -90,6 +90,15 @@ class FancyWorkspaces : public AModule, public EventHandler {
   std::optional<std::string> getIconNameForClass(const std::string& windowClass);
   bool isWorkspaceInActiveGroup(const std::string& workspaceName);
 
+  // Hyprland 0.57 (hyprwm/Hyprland#16140) dropped the numeric "id" of named and
+  // special workspaces in favour of a string "address" (the name for named ones,
+  // stable across renames). This module keys workspaces by int, so a named
+  // workspace's address is mapped to a stable synthetic negative id. Numbered
+  // workspaces keep their number; legacy payloads that still carry "id" are
+  // read as before, so older Hyprland keeps working.
+  int workspaceIdFromJson(Json::Value const& workspace);
+  std::optional<int> workspaceIdForAddress(std::string const& address, bool allocate = true);
+
  private:
   void onEvent(const std::string& e) override;
   void updateWindowCount();
@@ -160,7 +169,7 @@ class FancyWorkspaces : public AModule, public EventHandler {
   void doUpdate();
   void removeWorkspacesToRemove();
   void createWorkspacesToCreate();
-  static std::vector<int> getVisibleWorkspaces();
+  std::vector<int> getVisibleWorkspaces();
   void updateWorkspaceStates();
   bool updateWindowsToCreate();
 
@@ -211,6 +220,8 @@ class FancyWorkspaces : public AModule, public EventHandler {
   bool m_withIcon;
   uint64_t m_monitorId;
   int m_activeWorkspaceId;
+  std::map<std::string, int> m_syntheticWorkspaceIds;
+  int m_nextSyntheticWorkspaceId = -1000;  // clear of -99 (generic special)
   std::string m_activeSpecialWorkspaceName;
   std::vector<std::unique_ptr<FancyWorkspace>> m_workspaces;
   std::vector<std::pair<Json::Value, Json::Value>> m_workspacesToCreate;

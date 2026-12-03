@@ -132,14 +132,15 @@ auto Window::getActiveWorkspace(const std::string& monitorName) -> Workspace {
           .last_window_title = "",
       };
     }
-    const int id = (*monitor)["activeWorkspace"]["id"].asInt();
+    const auto name = (*monitor)["activeWorkspace"]["name"].asString();
 
     const auto workspaces = IPC::inst().getSocket1JsonReply("workspaces");
     if (workspaces.isArray()) {
       auto workspace = std::ranges::find_if(
-          workspaces, [&](const Json::Value& workspace) { return workspace["id"] == id; });
+          workspaces,
+          [&](const Json::Value& workspace) { return workspace["name"].asString() == name; });
       if (workspace == std::end(workspaces)) {
-        spdlog::warn("No workspace with id {}", id);
+        spdlog::warn("No workspace named {}", name);
         return Workspace{
             .id = -1,
             .windows = 0,
@@ -160,6 +161,7 @@ auto Window::Workspace::parse(const Json::Value& value) -> Window::Workspace {
       .windows = value["windows"].asInt(),
       .last_window = value["lastwindow"].asString(),
       .last_window_title = value["lastwindowtitle"].asString(),
+      .name = value["name"].asString(),
   };
 }
 
@@ -212,7 +214,8 @@ void Window::queryActiveWorkspace() {
   std::vector<Json::Value> workspaceWindows;
   std::ranges::copy_if(
       clients, std::back_inserter(workspaceWindows), [&](const Json::Value& window) {
-        return window["workspace"]["id"] == workspace_.id && window["mapped"].asBool();
+        return window["workspace"]["name"].asString() == workspace_.name &&
+               window["mapped"].asBool();
       });
   swallowing_ = std::ranges::any_of(workspaceWindows, [&](const Json::Value& window) {
     return !window["swallowing"].isNull() && window["swallowing"].asString() != "0x0";

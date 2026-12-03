@@ -130,7 +130,7 @@ std::optional<Glib::ustring> getIconName(const std::string& app_identifier,
 FancyWorkspace::FancyWorkspace(const Json::Value& workspace_data,
                                FancyWorkspaces& workspace_manager, const Json::Value& clients_data)
     : m_workspaceManager(workspace_manager),
-      m_id(workspace_data["id"].asInt()),
+      m_id(workspace_manager.workspaceIdFromJson(workspace_data)),
       m_name(workspace_data["name"].asString()),
       m_output(workspace_data["monitor"].asString()),  // TODO:allow using monitor desc
       m_windows(workspace_data["windows"].asInt()),
@@ -260,7 +260,7 @@ bool FancyWorkspace::handleClicked(GdkEventButton* bt) const {
 void FancyWorkspace::initializeWindowMap(const Json::Value& clients_data) {
   m_windowMap.clear();
   for (auto client : clients_data) {
-    if (client["workspace"]["id"].asInt() == id()) {
+    if (m_workspaceManager.workspaceIdFromJson(client["workspace"]) == id()) {
       insertWindow({client});
     }
   }
